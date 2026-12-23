@@ -3738,11 +3738,21 @@ function tabelaQuemFaz(linhas) {
   return `<div class="tabela-scroll"><table class="tabela-guia">${th}${tr}</table></div>`;
 }
 
+function configurarBusca(ativo, placeholder) {
+  const wrap = document.getElementById('busca-wrap');
+  const input = document.getElementById('busca');
+  if (wrap) wrap.classList.toggle('ativo', Boolean(ativo));
+  if (input) {
+    input.value = '';
+    if (placeholder) input.placeholder = placeholder;
+  }
+}
+
 // Tela principal de Materiais de Apoio: escolha do setor.
 function renderSetores() {
   document.getElementById('header-titulo').textContent = 'Materiais de Apoio';
   document.getElementById('header-sub').textContent = '· Escolha um setor';
-  document.getElementById('busca-wrap').classList.remove('ativo');
+  configurarBusca(false);
 
   const cards = SETORES.map(s => `
     <button class="guia-card setor-card" data-id="${s.id}" onclick="abrirSetor('${s.id}')" type="button">
@@ -3774,7 +3784,7 @@ function renderIndice(setorId) {
 
   document.getElementById('header-titulo').textContent = setor.nome;
   document.getElementById('header-sub').textContent = setor.id === 'institucional' ? '· Políticas e treinamentos' : '· Guias de processo';
-  document.getElementById('busca-wrap').classList.remove('ativo');
+  configurarBusca(true, 'Buscar nesta área...');
 
   if (setor.pastas) {
     const pastas = setor.pastas.filter(pasta => !pasta.pai).map(pasta => `
@@ -3838,7 +3848,7 @@ function renderPasta(setorId, pastaId) {
   pastaInstitucionalAtual = pasta.id;
   document.getElementById('header-titulo').textContent = pasta.nome;
   document.getElementById('header-sub').textContent = '· Normas e Treinamentos';
-  document.getElementById('busca-wrap').classList.remove('ativo');
+  configurarBusca(true, 'Buscar nesta pasta...');
 
   const subpastas = pasta.subpastas.map(id => setor.pastas.find(p=>p.id===id)).map(p => `<button class="guia-card" type="button" onclick="abrirPasta('${setorId}', '${p.id}')"><span class="guia-card-icon">${iconeGuia(p.icone)}</span><span class="guia-card-corpo"><span class="guia-card-titulo">${p.nome}</span><span class="guia-card-sub">${p.descricao}</span></span><span class="guia-card-seta">${ICONE_SETA}</span></button>`).join('');
   const cards = pasta.guias.filter(g => !g.oculto).map(g => `
@@ -3894,7 +3904,7 @@ function renderGuia(id) {
 
   document.getElementById('header-titulo').textContent = g.titulo;
   document.getElementById('header-sub').textContent = '· ' + (g.rotulo || (g.tipo === 'politica' ? 'Política interna' : g.tipo === 'treinamento' ? 'Treinamento' : 'Guia de processo'));
-  document.getElementById('busca-wrap').classList.remove('ativo');
+  configurarBusca(false);
 
   if (g.tipo === 'politica') {
     const documentosHtmlPol = g.documentos ? g.documentos.map(d => `
@@ -4098,22 +4108,38 @@ function abrirGuia(id) {
 }
 
 
-// Busca simples: filtra os cards do índice por título/subtítulo/categoria.
+// Busca simples: filtra pastas, documentos e guias na área atualmente aberta.
 document.addEventListener('input', (e) => {
   if (e.target.id !== 'busca') return;
   const termo = e.target.value.trim().toLowerCase();
-  document.querySelectorAll('.categoria-grupo').forEach(grupo => {
-    let algumVisivel = false;
-    grupo.querySelectorAll('.guia-card').forEach(card => {
-      const texto = card.textContent.toLowerCase();
-      const visivel = !termo || texto.includes(termo);
-      card.style.display = visivel ? '' : 'none';
-      if (visivel) algumVisivel = true;
-    });
-    if (grupo.querySelector('.guia-lista')) {
-      grupo.style.display = algumVisivel ? '' : 'none';
-    }
+  const cards = [...document.querySelectorAll('#main .guia-card')];
+  let visiveis = 0;
+
+  cards.forEach(card => {
+    const texto = card.textContent.toLowerCase();
+    const visivel = !termo || texto.includes(termo);
+    card.style.display = visivel ? '' : 'none';
+    if (visivel) visiveis++;
   });
+
+  document.querySelectorAll('#main .categoria-grupo').forEach(grupo => {
+    const cardsGrupo = [...grupo.querySelectorAll('.guia-card')];
+    grupo.style.display = !cardsGrupo.length || cardsGrupo.some(card => card.style.display !== 'none') ? '' : 'none';
+  });
+
+  const main = document.getElementById('main');
+  let vazio = main && main.querySelector('.busca-vazio');
+  if (!termo || visiveis > 0) {
+    if (vazio) vazio.remove();
+  } else if (main) {
+    if (!vazio) {
+      vazio = document.createElement('div');
+      vazio.className = 'caixa caixa-dica busca-vazio';
+      vazio.setAttribute('role', 'status');
+      main.appendChild(vazio);
+    }
+    vazio.textContent = 'Nenhum material encontrado para “' + e.target.value.trim() + '”.';
+  }
 });
 
 // Chamado pelo Hub (index.html) quando o usuário clica de novo no ícone
