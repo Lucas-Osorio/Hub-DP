@@ -1931,6 +1931,11 @@ function removerZerosEsquerda(valor){
 }
 
 function adicionarColaborador(dados, nomeArquivo){
+  const chave = chaveUnicaColaborador(dados);
+  if (chave && colaboradores.some(c => chaveUnicaColaborador(c.dados) === chave)) {
+    mostrarToast('Este colaborador já foi carregado pelo mesmo CPF/matrícula. O arquivo foi ignorado.', 5500);
+    return;
+  }
   seq++;
   colaboradores.push({
     id: seq,
@@ -1963,8 +1968,27 @@ function adicionarColaborador(dados, nomeArquivo){
       codigo_externo: dados.codigo_externo_ficha || '', fuso_horario:'São Paulo', tipo_vinculo:'CLT',
     },
   });
+  colaboradores.sort((a, b) => {
+    const nomeA = String(a.dados.nome || '').trim();
+    const nomeB = String(b.dados.nome || '').trim();
+    return nomeA.localeCompare(nomeB, 'pt-BR', { sensitivity: 'base', numeric: true })
+      || String(a.dados.cpf || '').localeCompare(String(b.dados.cpf || ''), 'pt-BR', { numeric: true });
+  });
   render();
   mostrarToast('Ficha lida: ' + (dados.nome || nomeArquivo));
+}
+
+function chaveUnicaColaborador(dados) {
+  const cpf = String(dados?.cpf || '').replace(/\D/g, '');
+  if (cpf) return 'cpf:' + cpf;
+  const matricula = String(dados?.matricula || '').trim().toLowerCase();
+  return matricula ? 'mat:' + matricula : '';
+}
+
+function escaparHtmlCadastro(valor) {
+  return String(valor ?? '').replace(/[&<>"']/g, ch => ({
+    '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'
+  }[ch]));
 }
 
 function removerColaborador(id){
@@ -1998,6 +2022,7 @@ function camposObrigatoriosFaltando(d, colab){
   if(!d.cpf) faltando.push('CPF');
   if(!d.cargo) faltando.push('Cargo');
   if(!d.data_admissao) faltando.push('Data de admissão');
+  if(colab && opcoesFilialAmbigua(d.cnpj) && !colab.ponto.codigo_filial) faltando.push('Unidade da filial');
   return faltando;
 }
 
@@ -2007,6 +2032,9 @@ function render(){
   const statusLine = document.getElementById('status-line');
   const contagemLabel = document.getElementById('contagem-label');
   const contador = document.getElementById('contador');
+  const cardsRecolhidos = new Set(
+    Array.from(document.querySelectorAll('.colab-card.collapsed')).map(el => String(el.dataset.id))
+  );
 
   emptyState.style.display = colaboradores.length ? 'none' : 'block';
   statusLine.style.display = colaboradores.length ? 'flex' : 'none';
@@ -2024,6 +2052,9 @@ function render(){
 
   container.innerHTML = colaboradores.map(colab => {
     const d = colab.dados;
+    const nomeExibicao = escaparHtmlCadastro(d.nome || 'Sem nome identificado');
+    const cargoExibicao = escaparHtmlCadastro(d.cargo || 'Cargo não identificado');
+    const arquivoExibicao = escaparHtmlCadastro(colab.arquivo);
     const faltando = camposObrigatoriosFaltando(d, colab);
     const ICONE_CHECK = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>';
     const ICONE_ALERTA = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>';
@@ -2032,12 +2063,12 @@ function render(){
       : `<span class="badge-ok">${ICONE_CHECK} dados completos</span>`;
 
     return `
-    <div class="colab-card" data-id="${colab.id}">
+    <div class="colab-card${cardsRecolhidos.has(String(colab.id)) ? ' collapsed' : ''}" data-id="${colab.id}">
       <div class="colab-head" onclick="toggleCard(${colab.id})">
         <div class="avatar">${iniciais(d.nome)}</div>
         <div class="info">
-          <div class="nome">${d.nome || 'Sem nome identificado'}</div>
-          <div class="sub">${d.cargo || 'Cargo não identificado'} · arquivo: ${colab.arquivo}</div>
+          <div class="nome">${nomeExibicao}</div>
+          <div class="sub">${cargoExibicao} · arquivo: ${arquivoExibicao}</div>
         </div>
         ${badge}
         <span class="chev"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg></span>
@@ -2205,7 +2236,7 @@ function campo(id, grupo, chave, label, valor, tipo, sempreEditavel, placeholder
   return `
     <div class="field">
       <label>${label}</label>
-      <input type="${tipo}" class="${vazio}" value="${valor ?? ''}" placeholder="${placeholder||''}"
+      <input type="${tipo}" class="${vazio}" value="${escaparHtmlCadastro(valor ?? '')}" placeholder="${escaparHtmlCadastro(placeholder || '')}"
         onchange="atualizarCampo(${id}, '${grupo}', '${chave}', this.value)">
     </div>`;
 }
@@ -2596,14 +2627,7 @@ const COLUNAS_BENEFICIOS = ['A','B','C','D','E','F','G','H','I','J','K','L','M',
 // óbvio o que falta.
 function bloquearSeFaltaObrigatorio(){
   const problemas = colaboradores
-    .map(c => {
-      const falta = [];
-      if(!['sim','nao'].includes(c.contratacao?.feitaComRH)) falta.push('contratação feita com o RH (Sim ou Não)');
-      if(!c.ponto.email_pessoal) falta.push('e-mail');
-      if(!c.dados.tel_celular) falta.push('celular');
-      if(opcoesFilialAmbigua(c.dados.cnpj) && !c.ponto.codigo_filial) falta.push('unidade da filial');
-      return { c, falta };
-    })
+    .map(c => ({ c, falta: camposObrigatoriosFaltando(c.dados, c) }))
     .filter(x => x.falta.length);
   if(!problemas.length) return false;
   problemas.forEach(({c}) => {
@@ -2642,10 +2666,26 @@ async function exportarTudo(){
   if(!colaboradores.length){ mostrarToast('Carregue ao menos uma ficha antes de exportar.'); return; }
   if(bloquearSeFaltaObrigatorio()) return;
   try{
-    if(templatesCarregados.ponto) await baixarTemplatePreenchido('ponto', COLUNAS_PONTO, MAPEAMENTO_PONTO, 'Tangerino_Ponto');
-    if(templatesCarregados.epi) await baixarEPIPreenchido();
-    if(templatesCarregados.beneficios) await baixarTemplatePreenchido('beneficios', COLUNAS_BENEFICIOS, MAPEAMENTO_BENEFICIOS, 'Beneficios');
-    mostrarToast('Planilhas geradas (as que já têm template enviado).');
+    const geradas = [];
+    const pendentes = [];
+    if(templatesCarregados.ponto) {
+      await baixarTemplatePreenchido('ponto', COLUNAS_PONTO, MAPEAMENTO_PONTO, 'Tangerino_Ponto');
+      geradas.push('Ponto');
+    } else pendentes.push('Ponto');
+    if(templatesCarregados.epi) {
+      await baixarEPIPreenchido();
+      geradas.push('EPI');
+    } else pendentes.push('EPI');
+    if(templatesCarregados.beneficios) {
+      await baixarTemplatePreenchido('beneficios', COLUNAS_BENEFICIOS, MAPEAMENTO_BENEFICIOS, 'Beneficios');
+      geradas.push('Benefícios');
+    } else pendentes.push('Benefícios');
+    mostrarToast(
+      pendentes.length
+        ? 'Geradas: ' + geradas.join(', ') + '. Faltam templates: ' + pendentes.join(', ') + '.'
+        : 'As 3 planilhas foram geradas.',
+      6500
+    );
     criarCardsExperienciaTodos();
   }catch(err){
     console.error(err);
@@ -2790,6 +2830,16 @@ carregarTemplatesEmbutidos();
 // Se essa pessoa já autorizou o Trello antes neste navegador, reconecta
 // sozinho (sem popup) assim que a página carrega.
 verificarConexaoTrelloSalva();
+
+window.hubResetView = () => {
+  window.scrollTo(0, 0);
+  const drop = document.getElementById('dropzone');
+  if (drop && drop.scrollIntoView) drop.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  if (colaboradores.length) mostrarToast('Há ' + colaboradores.length + ' colaborador(es) carregado(s); os dados foram preservados.', 4500);
+};
+window.addEventListener('message', event => {
+  if (event.data && event.data.type === 'hub-reset') window.hubResetView();
+});
 
 </script>
 
